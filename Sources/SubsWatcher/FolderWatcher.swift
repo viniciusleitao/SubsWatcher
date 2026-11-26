@@ -1,21 +1,21 @@
 import CoreServices
 import Foundation
 
-/// Watches a folder tree with FSEvents and reports files that were created or
+/// Watches one or more folder trees with FSEvents and reports files that were created or
 /// renamed/moved into it. Callbacks arrive on the main queue.
 @MainActor
 final class FolderWatcher {
     private var stream: FSEventStreamRef?
-    private let path: String
+    private let paths: [String]
     private let onFiles: @MainActor ([URL]) -> Void
 
-    init(path: String, onFiles: @escaping @MainActor ([URL]) -> Void) {
-        self.path = path
+    init(paths: [String], onFiles: @escaping @MainActor ([URL]) -> Void) {
+        self.paths = paths
         self.onFiles = onFiles
     }
 
     func start() {
-        guard stream == nil else { return }
+        guard stream == nil, !paths.isEmpty else { return }
         var context = FSEventStreamContext(
             version: 0,
             info: Unmanaged.passUnretained(self).toOpaque(),
@@ -40,10 +40,10 @@ final class FolderWatcher {
             kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer
         )
         guard let stream = FSEventStreamCreate(
-            nil, callback, &context, [path] as CFArray,
+            nil, callback, &context, paths as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1.0, flags
         ) else {
-            log.error("Could not create FSEvents stream for \(self.path, privacy: .public)")
+            log.error("Could not create FSEvents stream for \(self.paths.joined(separator: ", "), privacy: .public)")
             return
         }
         FSEventStreamSetDispatchQueue(stream, .main)

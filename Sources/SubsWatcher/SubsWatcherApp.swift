@@ -7,8 +7,10 @@ struct SubsWatcherApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
     var body: some Scene {
-        // The menu bar item is built in AppKit (see StatusMenu); SwiftUI only needs a scene.
-        Settings { EmptyView() }
+        // The menu bar item and the Settings window are built in AppKit (see StatusMenu and
+        // SettingsWindow); SwiftUI only needs a scene. A Settings scene here would show up as
+        // a blank window on ⌘,, so use a menu bar extra that is never inserted.
+        MenuBarExtra("Subs Watcher", isInserted: .constant(false)) { EmptyView() }
     }
 }
 
@@ -17,12 +19,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusMenu = StatusMenu(model: AppModel())
+        let model = AppModel()
+        statusMenu = StatusMenu(model: model)
+        Task { await model.start() }
     }
 }
 
-/// The menu bar item and its menu. Built with AppKit instead of SwiftUI's MenuBarExtra so that
-/// "Launch at Login" can show its checkmark on the right, in the key-equivalent column.
+/// The menu bar item and its menu. Built with AppKit instead of SwiftUI's MenuBarExtra so the
+/// menu can be rebuilt each time it opens and keep its native look.
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
     private let model: AppModel
@@ -95,20 +99,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         items.append(.separator())
 
-        items.append(ActionItem("Change Subtitles Folder…") { [model] in model.chooseFolder() })
-        items.append(languagesItem())
-        items.append(ActionItem("Scan for Subtitles") { [model] in model.scan() })
-
-        items.append(.separator())
-
-        items.append(ActionItem("OpenSubtitles Account…") { [model] in model.editAccount() })
-        let launch = ActionItem("Launch at Login") { [model] in model.setLaunchAtLogin(!model.launchAtLogin) }
-        if model.launchAtLogin {
-            // Shown in the right-hand key-equivalent column; no modifiers, and not a typeable key.
-            launch.keyEquivalent = "✓"
-            launch.keyEquivalentModifierMask = []
-        }
-        items.append(launch)
+        let settings = ActionItem("Settings…") { [model] in SettingsWindow.shared.show(model: model) }
+        settings.keyEquivalent = ","
+        items.append(settings)
 
         items.append(.separator())
 
@@ -116,20 +109,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         quit.keyEquivalent = "q"
         items.append(quit)
         return items
-    }
-
-    private func languagesItem() -> NSMenuItem {
-        let item = NSMenuItem(title: "Subtitle Languages", action: nil, keyEquivalent: "")
-        let submenu = NSMenu()
-        submenu.autoenablesItems = false
-        for lang in Constants.availableLanguages {
-            let on = model.isLanguageOn(lang)
-            let langItem = ActionItem(lang) { [model] in model.setLanguage(lang, on: !on) }
-            langItem.state = on ? .on : .off
-            submenu.addItem(langItem)
-        }
-        item.submenu = submenu
-        return item
     }
 
     private func disabled(_ title: String) -> NSMenuItem {

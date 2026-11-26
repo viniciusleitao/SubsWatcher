@@ -3,6 +3,32 @@ import Observation
 import ServiceManagement
 import SwiftUI  // Array.move(fromOffsets:toOffset:)
 
+/// Why a video ended up without a subtitle. Decides when it's tried again on its own.
+enum FailureReason: Sendable {
+    /// OpenSubtitles has nothing yet. Subtitles often get uploaded days after a release.
+    case notFound
+    /// The daily download limit ran out. It resets at midnight UTC.
+    case quotaExceeded
+    /// A network or server problem, usually short-lived.
+    case error
+
+    var label: String {
+        switch self {
+        case .notFound: "No subtitles yet"
+        case .quotaExceeded: "Daily limit reached"
+        case .error: "Download failed"
+        }
+    }
+}
+
+struct FailedVideo: Identifiable, Sendable {
+    let url: URL
+    let reason: FailureReason
+    let failedAt: Date
+    var id: URL { url }
+    var name: String { AppModel.showLabel(AppModel.searchName(url)) }
+}
+
 /// App state and the subtitle pipeline. Everything here runs on the main actor;
 /// network calls suspend on the client actor, so the UI never blocks and no locks are needed.
 @MainActor
@@ -13,8 +39,11 @@ final class AppModel {
     private(set) var unavailableFolders: Set<URL> = []
     private(set) var languages: [String]
     private(set) var quotaRemaining: Int?
-    private(set) var retryQueue: [URL] = []
+    /// Videos that didn't get a subtitle. Retried automatically (see `isDue`) or from the menu.
+    private(set) var failures: [FailedVideo] = []
     private(set) var currentFile: String?
+    /// Videos waiting behind the current one.
+    private(set) var pendingCount = 0
     private(set) var isConfigured: Bool
     private(set) var launchAtLogin: Bool
 
@@ -26,6 +55,9 @@ final class AppModel {
     @ObservationIgnored private var queue: [URL] = []
     @ObservationIgnored private var queued: Set<URL> = []
     @ObservationIgnored private var worker: Task<Void, Never>?
+    @ObservationIgnored private var autoRetry: Task<Void, Never>?
+    /// Videos queued by a retry, so "no subtitles found" isn't announced again.
+    @ObservationIgnored private var retrying: Set<URL> = []
     @ObservationIgnored private var settling: Set<URL> = []
     /// UTC day (yyyy-MM-dd) on which OpenSubtitles said the daily quota was used up.
     @ObservationIgnored private var quotaExceededDay: String?
@@ -48,6 +80,7 @@ final class AppModel {
         }
         await client.login()
         observeVolumes()
+        startAutoRetry()
         if watchFolders.isEmpty {
             addFolders()
         } else {
@@ -56,6 +89,8 @@ final class AppModel {
     }
 
     // MARK: Derived UI state
+
+    var isProcessing: Bool { currentFile != nil }
 
     var quotaWarning: String? {
         guard let remaining = quotaRemaining, remaining < Constants.quotaWarnThreshold else { return nil }
@@ -179,11 +214,58 @@ final class AppModel {
         }
     }
 
-    func retryFailed() {
-        let items = retryQueue
-        retryQueue = []
-        quotaExceededDay = nil
-        items.filter { FileManager.default.fileExists(atPath: $0.path) }.forEach(enqueue)
+    /// Retries every failed video now, whatever the reason.
+    func retryAll() {
+        quotaExceededDay = nil  // Let the server say whether the limit is still reached.
+        retry(failures)
+    }
+
+    func retry(_ video: FailedVideo) {
+        if video.reason == .quotaExceeded { quotaExceededDay = nil }
+        retry([video])
+    }
+
+    /// Drops a video from the failed list. It comes back if a later scan still finds it without subtitles.
+    func dismiss(_ video: FailedVideo) {
+        failures.removeAll { $0.url == video.url }
+    }
+
+    private func retry(_ videos: [FailedVideo]) {
+        let urls = Set(videos.map(\.url))
+        failures.removeAll { urls.contains($0.url) }
+        for url in videos.map(\.url) where FileManager.default.fileExists(atPath: url.path) {
+            retrying.insert(url)
+            enqueue(url)
+        }
+    }
+
+    /// Checks the failed list every few minutes and retries what's due.
+    private func startAutoRetry() {
+        autoRetry = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Constants.autoRetryCheckInterval)
+                guard let self else { return }
+                let due = self.failures.filter { self.isDue($0) }
+                if !due.isEmpty {
+                    log.notice("Auto-retrying \(due.count) video(s).")
+                    self.retry(due)
+                }
+            }
+        }
+    }
+
+    private func isDue(_ video: FailedVideo) -> Bool {
+        if video.reason == .quotaExceeded && isQuotaExceeded { return false }
+        return nextRetry(for: video) <= .now
+    }
+
+    /// When a failed video is tried again on its own. It may run up to a check interval later.
+    func nextRetry(for video: FailedVideo) -> Date {
+        switch video.reason {
+        case .quotaExceeded: Self.nextUTCMidnight(after: video.failedAt)  // The limit resets then.
+        case .notFound: video.failedAt.addingTimeInterval(Constants.notFoundRetryInterval)
+        case .error: video.failedAt.addingTimeInterval(Constants.errorRetryInterval)
+        }
     }
 
     func setLaunchAtLogin(_ on: Bool) {
@@ -256,7 +338,11 @@ final class AppModel {
     /// New files may still be downloading or copying, so wait until the size stops changing.
     private func fileAppeared(_ url: URL) {
         let url = url.standardizedFileURL
-        guard Constants.isVideo(url), !queued.contains(url), settling.insert(url).inserted else { return }
+        // A video that just failed was moved into its own folder, which looks like a new file.
+        // It's retried on the failed list's schedule instead of being searched again right away.
+        guard Constants.isVideo(url), !queued.contains(url), !failures.contains(where: { $0.url == url }),
+              settling.insert(url).inserted
+        else { return }
         log.notice("Detected: \(url.lastPathComponent, privacy: .public)")
         Task {
             defer { settling.remove(url) }
@@ -280,6 +366,7 @@ final class AppModel {
         let url = url.standardizedFileURL
         guard queued.insert(url).inserted else { return }
         queue.append(url)
+        pendingCount = queue.count
         if worker == nil {
             worker = Task { await drainQueue() }
         }
@@ -288,6 +375,7 @@ final class AppModel {
     private func drainQueue() async {
         while !queue.isEmpty {
             let url = queue.removeFirst()
+            pendingCount = queue.count
             currentFile = url.lastPathComponent
             await process(url)
             queued.remove(url)
@@ -301,38 +389,50 @@ final class AppModel {
     private func process(_ video: URL) async {
         guard FileManager.default.fileExists(atPath: video.path) else { return }
         let srt = video.deletingPathExtension().appendingPathExtension("srt")
-        var failed = false
+        let isRetry = retrying.remove(video) != nil
+        var failure: FailureReason?
 
         if FileManager.default.fileExists(atPath: srt.path) {
             log.notice("Skipping \(video.lastPathComponent, privacy: .public) — subtitle already exists.")
         } else if isQuotaExceeded {
             log.warning("Quota used up, queuing for retry: \(video.lastPathComponent, privacy: .public)")
-            failed = true
+            failure = .quotaExceeded
         } else {
             log.notice("Processing: \(video.lastPathComponent, privacy: .public)")
-            failed = await !downloadSubtitle(for: video, to: srt)
+            failure = await downloadSubtitle(for: video, to: srt)
         }
 
         // Retry using the video's location after it was moved into its own folder.
         let finalLocation = organize(video)
-        if failed && !retryQueue.contains(finalLocation) {
-            retryQueue.append(finalLocation)
+        if failure == .notFound && !isRetry {
+            Notifier.shared.post("\(Self.showLabel(Self.searchName(video))): no subtitles found")
+        }
+        if let failure {
+            failures.removeAll { $0.url == finalLocation }
+            failures.append(FailedVideo(url: finalLocation, reason: failure, failedAt: .now))
         }
     }
 
-    private func downloadSubtitle(for video: URL, to srt: URL) async -> Bool {
-        let label = Self.showLabel(video.deletingPathExtension().lastPathComponent)
+    /// Returns nil on success, or why it failed.
+    private func downloadSubtitle(for video: URL, to srt: URL) async -> FailureReason? {
+        let stem = Self.searchName(video)
+        let label = Self.showLabel(stem)
         let movieHash = MovieHash.compute(video)
-        let query = video.deletingPathExtension().lastPathComponent
+        let query = stem
             .replacingOccurrences(of: ".", with: " ")
             .replacingOccurrences(of: "_", with: " ")
 
         var results: [SubtitleResult] = []
         var matchType = MatchType.name
         var matchedLanguage: String?
+        var searchFailed = false
         search: for lang in languages {
             for code in [lang] + (Constants.languageAliases[lang] ?? []) {
-                (results, matchType) = await client.search(query: query, movieHash: movieHash, language: code)
+                guard let found = await client.search(query: query, movieHash: movieHash, language: code) else {
+                    searchFailed = true
+                    continue
+                }
+                (results, matchType) = found
                 if !results.isEmpty {
                     matchedLanguage = code
                     break search
@@ -342,9 +442,12 @@ final class AppModel {
         }
 
         guard !results.isEmpty else {
+            if searchFailed {
+                log.warning("Search failed for: \(video.lastPathComponent, privacy: .public)")
+                return .error
+            }
             log.warning("No subtitles found for: \(video.lastPathComponent, privacy: .public)")
-            Notifier.shared.post("\(label): no subtitles found")
-            return false
+            return .notFound
         }
 
         let qualified = results.filter { $0.rating >= Constants.minSubtitleRating }
@@ -354,20 +457,20 @@ final class AppModel {
 
         guard let fileID = best.attributes.files?.first?.fileID else {
             log.warning("  Best result has no file_id.")
-            return false
+            return .error
         }
         log.notice("  Best match: \(best.attributes.release ?? "?", privacy: .public) (file_id=\(fileID))")
 
         switch await client.downloadLink(fileID: fileID) {
         case .failed:
-            return false
+            return .error
         case .quotaExceeded:
             if !isQuotaExceeded {
                 quotaExceededDay = Self.utcDay()
                 quotaRemaining = 0
                 Notifier.shared.post("OpenSubtitles download limit reached, try again tomorrow.")
             }
-            return false
+            return .quotaExceeded
         case let .link(link, remaining):
             if let remaining {
                 quotaRemaining = remaining
@@ -375,11 +478,11 @@ final class AppModel {
             }
             guard await client.downloadFile(from: link, to: srt) else {
                 Notifier.shared.post("\(label): subtitle download failed")
-                return false
+                return .error
             }
             log.notice("  Saved: \(srt.lastPathComponent, privacy: .public)")
             Notifier.shared.post("\(label): \(language) subtitle downloaded")
-            return true
+            return nil
         }
     }
 
@@ -436,11 +539,27 @@ final class AppModel {
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
     }
 
-    /// OpenSubtitles resets download quotas at midnight UTC.
-    nonisolated static func utcDay() -> String {
+    /// The file name without its video extensions: "Show.S01E01.mkv.mp4" → "Show.S01E01".
+    /// A leftover "mkv" in the search query keeps OpenSubtitles from matching anything.
+    nonisolated static func searchName(_ video: URL) -> String {
+        var url = video.deletingPathExtension()
+        while Constants.videoExtensions.contains(url.pathExtension.lowercased()) {
+            url = url.deletingPathExtension()
+        }
+        return url.lastPathComponent
+    }
+
+    nonisolated static func nextUTCMidnight(after date: Date) -> Date {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
-        let c = calendar.dateComponents([.year, .month, .day], from: Date())
+        return calendar.nextDate(after: date, matching: DateComponents(hour: 0, minute: 0), matchingPolicy: .nextTime)!
+    }
+
+    /// OpenSubtitles resets download quotas at midnight UTC.
+    nonisolated static func utcDay(_ date: Date = .now) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
     }
 

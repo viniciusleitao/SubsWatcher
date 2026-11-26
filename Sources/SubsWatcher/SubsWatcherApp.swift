@@ -33,16 +33,79 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
     private var isOpen = false
+    private let badge = BadgeDot()
+    private var pulse: Timer?
+    private var pulsePhase = 0
 
     init(model: AppModel) {
         self.model = model
         super.init()
-        statusItem.button?.image = Self.menuBarIcon
+        if let button = statusItem.button {
+            button.image = Self.menuBarIcon
+            button.addSubview(badge)
+            // Top-right corner of the glyph. Auto Layout's y grows downward.
+            NSLayoutConstraint.activate([
+                badge.widthAnchor.constraint(equalToConstant: BadgeDot.size),
+                badge.heightAnchor.constraint(equalToConstant: BadgeDot.size),
+                badge.centerXAnchor.constraint(equalTo: button.centerXAnchor, constant: Self.menuBarIcon.size.width / 2 - 1),
+                badge.centerYAnchor.constraint(equalTo: button.centerYAnchor, constant: -Self.menuBarIcon.size.height / 2 + 2),
+            ])
+        }
         menu.delegate = self
         menu.autoenablesItems = false
         // No item in the main menu uses the left state column, so drop its empty gutter.
         menu.showsStateColumn = false
         statusItem.menu = menu
+        updateIcon()
+    }
+
+    // MARK: Menu bar icon
+
+    /// A red dot while videos are waiting on a retry; the glyph pulses while one is processed.
+    private func updateIcon() {
+        withObservationTracking {
+            let hasFailures = !model.failures.isEmpty
+            let busy = model.isProcessing
+            badge.isHidden = !hasFailures
+            setPulsing(busy)
+            statusItem.button?.toolTip = [
+                busy ? model.currentFile.map { "Processing \($0)" } : nil,
+                hasFailures ? "\(model.failures.count) without subtitles" : nil,
+            ].compactMap(\.self).joined(separator: "\n").nilIfEmpty
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.updateIcon() }
+        }
+    }
+
+    private func setPulsing(_ on: Bool) {
+        guard on != (pulse != nil) else { return }
+        pulse?.invalidate()
+        pulse = nil
+        pulsePhase = 0
+        statusItem.button?.image = Self.menuBarIcon
+        guard on else { return }
+        let timer = Timer(timeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pulsePhase = (self.pulsePhase + 1) % Self.pulseFrames.count
+                self.statusItem.button?.image = Self.pulseFrames[self.pulsePhase]
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)  // Keep animating while the menu is open.
+        pulse = timer
+    }
+
+    /// The glyph fading out and back in over ~1.6 s (24 frames at 15 fps).
+    private static let pulseFrames: [NSImage] = (0..<24).map { i in
+        let t = Double(i) / 24
+        let alpha = 0.3 + 0.7 * (0.5 + 0.5 * cos(2 * .pi * t))
+        let base = menuBarIcon
+        let frame = NSImage(size: base.size, flipped: false) { rect in
+            base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
+            return true
+        }
+        frame.isTemplate = true
+        return frame
     }
 
     private static let menuBarIcon: NSImage = {
@@ -88,13 +151,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private func makeItems() -> [NSMenuItem] {
         var items: [NSMenuItem] = [disabled(model.statusTitle)]
         if let file = model.currentFile {
-            items.append(disabled("Processing: \(file)"))
+            let more = model.pendingCount > 0 ? " (+\(model.pendingCount) more)" : ""
+            items.append(disabled("Processing: \(file)\(more)"))
         }
         if let warning = model.quotaWarning {
             items.append(disabled(warning))
         }
-        if !model.retryQueue.isEmpty {
-            items.append(ActionItem("Retry Failed (\(model.retryQueue.count))") { [model] in model.retryFailed() })
+        if !model.failures.isEmpty {
+            items.append(.separator())
+            items.append(failuresItem())
+            items.append(ActionItem("Retry All Now") { [model] in model.retryAll() })
         }
 
         items.append(.separator())
@@ -109,6 +175,47 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         quit.keyEquivalent = "q"
         items.append(quit)
         return items
+    }
+
+    /// "Without Subtitles (9)" with a submenu per video: retry it, show it, or drop it from the list.
+    private func failuresItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Without Subtitles (\(model.failures.count))", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        submenu.showsStateColumn = false
+        for video in model.failures {
+            let status = "\(video.reason.label) · \(Self.retryDescription(model.nextRetry(for: video)))"
+            let row = NSMenuItem(title: video.name, action: nil, keyEquivalent: "")
+            row.toolTip = video.url.lastPathComponent
+            if #available(macOS 14.4, *) {
+                row.subtitle = status
+            }
+            let actions = NSMenu()
+            actions.autoenablesItems = false
+            actions.showsStateColumn = false
+            actions.items = [
+                disabled(status),
+                .separator(),
+                ActionItem("Retry Now") { [model] in model.retry(video) },
+                ActionItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([video.url]) },
+                ActionItem("Remove from List") { [model] in model.dismiss(video) },
+            ]
+            row.submenu = actions
+            submenu.addItem(row)
+        }
+        item.submenu = submenu
+        return item
+    }
+
+    /// "next try in 5 h", "next try at 21:00", "next try soon".
+    private static func retryDescription(_ date: Date) -> String {
+        let seconds = date.timeIntervalSinceNow
+        if seconds < 60 { return "next try soon" }
+        if seconds < 3600 { return "next try in \(Int(seconds / 60)) min" }
+        if Calendar.current.isDateInToday(date) || seconds < 6 * 3600 {
+            return "next try in \(Int((seconds / 3600).rounded())) h"
+        }
+        return "next try " + date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 
     private func disabled(_ title: String) -> NSMenuItem {
@@ -132,4 +239,29 @@ final class ActionItem: NSMenuItem {
     required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     @objc private func run() { handler() }
+}
+
+/// The red notification dot drawn over the menu bar glyph.
+final class BadgeDot: NSView {
+    static let size: CGFloat = 7
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.systemRed.setFill()
+        NSBezierPath(ovalIn: bounds).fill()
+    }
+
+    // Clicks go through to the status item button underneath.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

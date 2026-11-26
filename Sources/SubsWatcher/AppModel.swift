@@ -16,7 +16,7 @@ enum FailureReason: Sendable {
         switch self {
         case .notFound: "No subtitles yet"
         case .quotaExceeded: "Daily limit reached"
-        case .error: "Download failed"
+        case .error: "Couldn't download"
         }
     }
 }
@@ -101,13 +101,13 @@ final class AppModel {
     }
 
     var statusTitle: String {
-        guard isConfigured else { return "Not set up — add your OpenSubtitles API key" }
+        guard isConfigured else { return "Add your OpenSubtitles key to start" }
         let available = watchFolders.filter { !unavailableFolders.contains($0) }
         let missing = watchFolders.count - available.count
-        let suffix = missing > 0 ? " (\(missing) unavailable)" : ""
+        let suffix = missing > 0 ? " (\(missing) missing)" : ""
         switch available.count {
         case 0:
-            return watchFolders.isEmpty ? "Not watching any folder" : "No watched folder available" + suffix
+            return watchFolders.isEmpty ? "No folders yet. Add one in Settings." : "Can't find your folders"
         case 1:
             let path = (available[0].path as NSString).abbreviatingWithTildeInPath
             let label = path.count <= 45 ? path : "…" + path.suffix(42)
@@ -127,8 +127,8 @@ final class AppModel {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
-        panel.prompt = "Watch"
-        panel.message = "Select folders to watch for new videos:"
+        panel.prompt = "Add"
+        panel.message = "Pick the folders where your videos go"
         panel.directoryURL = watchFolders.last
         guard panel.runModal() == .OK else {
             log.notice("Folder picker cancelled.")
@@ -172,9 +172,9 @@ final class AppModel {
         alert.messageText = refused.count == 1 ? "This folder can't be added" : "These folders can't be added"
         alert.informativeText = refused.map { url, clash in
             url.resolvingSymlinksInPath().path == clash.resolvingSymlinksInPath().path
-                ? "\(name(url)) is already watched."
-                : "\(name(url)) overlaps \(name(clash)), which is already watched."
-        }.joined(separator: "\n") + "\n\nFolders inside each other can't both be watched."
+                ? "You're already watching \(name(url))."
+                : "\(name(url)) is part of \(name(clash)), which you're already watching."
+        }.joined(separator: "\n") + "\n\nYou can't watch a folder and a folder inside it."
         alert.runModal()
     }
 
@@ -438,7 +438,7 @@ final class AppModel {
         // Retry using the video's location after it was moved into its own folder.
         let finalLocation = organize(video)
         if failure == .notFound && !isRetry {
-            Notifier.shared.post("\(Self.showLabel(Self.searchName(video))): no subtitles found")
+            Notifier.shared.post("No subtitles for \(Self.showLabel(Self.searchName(video))) yet. Will try again later.")
         }
         if let failure {
             failures.removeAll { $0.url == finalLocation }
@@ -501,7 +501,7 @@ final class AppModel {
             if !isQuotaExceeded {
                 quotaExceededDay = Self.utcDay()
                 quotaRemaining = 0
-                Notifier.shared.post("OpenSubtitles download limit reached, try again tomorrow.")
+                Notifier.shared.post("OpenSubtitles daily limit reached. Will finish the rest tomorrow.")
             }
             return .quotaExceeded
         case let .link(link, remaining):
@@ -510,11 +510,11 @@ final class AppModel {
                 log.notice("  Downloads remaining today: \(remaining)")
             }
             guard await client.downloadFile(from: link, to: srt) else {
-                Notifier.shared.post("\(label): subtitle download failed")
+                Notifier.shared.post("Couldn't download subtitles for \(label). Will try again soon.")
                 return .error
             }
             log.notice("  Saved: \(srt.lastPathComponent, privacy: .public)")
-            Notifier.shared.post("\(label): \(language) subtitle downloaded")
+            Notifier.shared.post("\(language) subtitles ready for \(label)")
             return nil
         }
     }

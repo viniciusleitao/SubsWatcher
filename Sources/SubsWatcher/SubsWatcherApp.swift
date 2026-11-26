@@ -69,8 +69,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             badge.isHidden = !hasFailures
             setPulsing(busy)
             statusItem.button?.toolTip = [
-                busy ? model.currentFile.map { "Processing \($0)" } : nil,
-                hasFailures ? "\(model.failures.count) without subtitles" : nil,
+                busy ? model.currentFile.map { "Working on \($0)" } : nil,
+                hasFailures ? "\(model.failures.count) videos missing subtitles" : nil,
             ].compactMap(\.self).joined(separator: "\n").nilIfEmpty
         } onChange: { [weak self] in
             Task { @MainActor in self?.updateIcon() }
@@ -152,7 +152,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         var items: [NSMenuItem] = [disabled(model.statusTitle)]
         if let file = model.currentFile {
             let more = model.pendingCount > 0 ? " (+\(model.pendingCount) more)" : ""
-            items.append(disabled("Processing: \(file)\(more)"))
+            items.append(disabled("Working on: \(file)\(more)"))
         }
         if let warning = model.quotaWarning {
             items.append(disabled(warning))
@@ -160,8 +160,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         if !model.failures.isEmpty {
             items.append(.separator())
             items.append(failuresItem())
-            items.append(ActionItem("Retry All Now") { [model] in model.retryAll() })
-            items.append(ActionItem("Remove All") { [model] in model.dismissAll() })
+            items.append(ActionItem("Try Again") { [model] in model.retryAll() })
+            items.append(ActionItem("Clear List") { [model] in model.dismissAll() })
         }
 
         items.append(.separator())
@@ -178,9 +178,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return items
     }
 
-    /// "Without Subtitles (9)" with a submenu per video: retry it, show it, or drop it from the list.
+    /// "Missing Subtitles (9)" with a submenu per video: retry it, show it, or drop it from the list.
     private func failuresItem() -> NSMenuItem {
-        let item = NSMenuItem(title: "Without Subtitles (\(model.failures.count))", action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: "Missing Subtitles (\(model.failures.count))", action: nil, keyEquivalent: "")
         let submenu = NSMenu()
         submenu.autoenablesItems = false
         submenu.showsStateColumn = false
@@ -197,7 +197,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             actions.items = [
                 disabled(status),
                 .separator(),
-                ActionItem("Retry Now") { [model] in model.retry(video) },
+                ActionItem("Try Again") { [model] in model.retry(video) },
                 ActionItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([video.url]) },
                 ActionItem("Remove from List") { [model] in model.dismiss(video) },
             ]
@@ -208,15 +208,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return item
     }
 
-    /// "next try in 5 h", "next try at 21:00", "next try soon".
+    /// "trying again in 5 h", "trying again Thu 21:00", "trying again soon".
     private static func retryDescription(_ date: Date) -> String {
         let seconds = date.timeIntervalSinceNow
-        if seconds < 60 { return "next try soon" }
-        if seconds < 3600 { return "next try in \(Int(seconds / 60)) min" }
+        if seconds < 60 { return "trying again soon" }
+        if seconds < 3600 { return "trying again in \(Int(seconds / 60)) min" }
         if Calendar.current.isDateInToday(date) || seconds < 6 * 3600 {
-            return "next try in \(Int((seconds / 3600).rounded())) h"
+            return "trying again in \(Int((seconds / 3600).rounded())) h"
         }
-        return "next try " + date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        return "trying again " + date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 
     private func disabled(_ title: String) -> NSMenuItem {

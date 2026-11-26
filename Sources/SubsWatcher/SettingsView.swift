@@ -61,15 +61,15 @@ struct GeneralSettingsView: View {
                 FolderList(model: model)
             }
 
-            SettingsSection("Subtitle Languages", subtitle: "Tried in order, top first. Drag to reorder.") {
+            SettingsSection("Subtitle Languages", subtitle: "We try the top one first. Drag to change the order.") {
                 LanguageList(model: model)
             }
 
             SettingsSection("General") {
                 SettingsRow {
-                    Text("Launch at Login")
+                    Text("Open at Login")
                 } accessory: {
-                    Toggle("Launch at Login", isOn: Binding(
+                    Toggle("Open at Login", isOn: Binding(
                         get: { model.launchAtLogin },
                         set: { model.setLaunchAtLogin($0) }
                     ))
@@ -115,7 +115,7 @@ private struct NotificationsRow: View {
     private var note: String? {
         switch model.notificationPermission {
         case .allowed: nil
-        case .notAsked: "Get told when subtitles are downloaded or can't be found."
+        case .notAsked: "Get a heads-up when subtitles arrive or can't be found."
         case .off: "Turn on Allow Notifications for Subs Watcher in System Settings."
         }
     }
@@ -178,12 +178,12 @@ private struct FolderList: View {
                 .foregroundStyle(unavailable ? .secondary : .primary)
             Spacer(minLength: 8)
             if unavailable {
-                Text("Unavailable")
+                Text("Missing")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
-        .help(unavailable ? "\(folder.path) — not found. Is its drive connected?" : folder.path)
+        .help(unavailable ? "Can't find \(folder.path). Is the drive plugged in?" : folder.path)
     }
 }
 
@@ -347,7 +347,7 @@ struct AccountSettingsView: View {
         SettingsPage {
             SettingsSection(
                 "OpenSubtitles Account",
-                subtitle: "Get a key at [opensubtitles.com/consumers](https://www.opensubtitles.com/consumers). Sign in for more than 20 downloads a day."
+                subtitle: "Subtitles come from OpenSubtitles. Get a free key at [opensubtitles.com/consumers](https://www.opensubtitles.com/consumers). Sign in to get more than 20 downloads a day."
             ) {
                 field("API key") { TextField("API key", text: $apiKey, prompt: Text("Required")) }
                 SettingsDivider()
@@ -358,7 +358,7 @@ struct AccountSettingsView: View {
 
             HStack(alignment: .center, spacing: 8) {
                 Spacer()
-                Button("Revert") { loadAccount() }
+                Button("Undo") { loadAccount() }
                     .disabled(!hasChanges)
                 Button("Save") { model.saveAccount(draft) }
                     .keyboardShortcut(.defaultAction)

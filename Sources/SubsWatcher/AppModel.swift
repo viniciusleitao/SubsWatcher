@@ -17,6 +17,7 @@ final class AppModel {
     private(set) var currentFile: String?
     private(set) var isConfigured: Bool
     private(set) var launchAtLogin: Bool
+    private(set) var notificationPermission: Notifier.Permission = .allowed
 
     @ObservationIgnored private var credentials: Credentials
     @ObservationIgnored private let client: OpenSubtitlesClient
@@ -42,6 +43,8 @@ final class AppModel {
 
     func start() async {
         Notifier.shared.setUp()
+        observeActivation()
+        refreshNotificationPermission()
         if !isConfigured || credentials.needsPassword {
             log.notice("OpenSubtitles account incomplete — asking for it.")
             SettingsWindow.shared.show(model: self, tab: .account)
@@ -193,6 +196,31 @@ final class AppModel {
             log.error("Launch at login change failed: \(error.localizedDescription, privacy: .public)")
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    /// Asks for notification permission, or, if macOS won't ask again because notifications
+    /// were turned off, opens System Settings so the user can turn them on.
+    func enableNotifications() {
+        Task {
+            if await Notifier.shared.permission() == .notAsked {
+                notificationPermission = await Notifier.shared.requestPermission()
+            } else {
+                Notifier.shared.openSystemSettings()
+            }
+        }
+    }
+
+    func refreshNotificationPermission() {
+        Task { notificationPermission = await Notifier.shared.permission() }
+    }
+
+    /// Notifications may have been switched on or off in System Settings while we were away.
+    private func observeActivation() {
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshNotificationPermission() }
+        }
     }
 
     /// The saved OpenSubtitles account, for the Settings window to edit.

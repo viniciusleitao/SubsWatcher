@@ -76,10 +76,49 @@ struct GeneralSettingsView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                 }
+                SettingsDivider()
+                NotificationsRow(model: model)
+            }
+        }
+        .onAppear { model.refreshNotificationPermission() }
+    }
+
+}
+
+/// Whether notifications are on, with a way to turn them on when they're not.
+private struct NotificationsRow: View {
+    let model: AppModel
+
+    var body: some View {
+        SettingsRow {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Notifications")
+                if let note {
+                    Text(note)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } accessory: {
+            switch model.notificationPermission {
+            case .allowed:
+                Text("On").foregroundStyle(.secondary)
+            case .notAsked:
+                Button("Allow…") { model.enableNotifications() }
+            case .off:
+                Button("Open System Settings…") { model.enableNotifications() }
             }
         }
     }
 
+    private var note: String? {
+        switch model.notificationPermission {
+        case .allowed: nil
+        case .notAsked: "Get told when subtitles are downloaded or can't be found."
+        case .off: "Off. Turn on Allow Notifications for Subs Watcher in System Settings."
+        }
+    }
 }
 
 /// The watched folders, one per row, with + and − buttons underneath like the language list.

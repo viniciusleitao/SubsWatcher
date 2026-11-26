@@ -1,0 +1,31 @@
+#!/bin/zsh
+# Builds build/SubsWatcher.app. Pass --install to also copy it to ~/Applications.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+SIGN_IDENTITY="${SIGN_IDENTITY:-Apple Development}"
+APP=build/SubsWatcher.app
+
+swift build -c release
+BIN="$(swift build -c release --show-bin-path)/SubsWatcher"
+
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/SubsWatcher"
+cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp Resources/MenuIcon.png "$APP/Contents/Resources/MenuIcon.png"
+
+# A stable signing identity keeps Keychain "Always Allow" and notification
+# permissions valid across rebuilds.
+codesign --force --options runtime --timestamp=none --sign "$SIGN_IDENTITY" "$APP"
+codesign --verify --strict "$APP"
+echo "Built $APP"
+
+if [[ "${1:-}" == "--install" ]]; then
+    DEST="$HOME/Applications/SubsWatcher.app"
+    mkdir -p "$HOME/Applications"
+    pkill -x SubsWatcher 2>/dev/null || true
+    rm -rf "$DEST"
+    ditto "$APP" "$DEST"
+    echo "Installed $DEST"
+fi

@@ -161,6 +161,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             items.append(.separator())
             items.append(failuresItem())
             items.append(ActionItem("Retry All Now") { [model] in model.retryAll() })
+            items.append(ActionItem("Remove All") { [model] in model.dismissAll() })
         }
 
         items.append(.separator())

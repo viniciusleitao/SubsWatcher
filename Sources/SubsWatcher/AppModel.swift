@@ -233,6 +233,11 @@ final class AppModel {
         failures.removeAll { $0.url == video.url }
     }
 
+    /// Clears the failed list. Videos still without subtitles come back on a later scan.
+    func dismissAll() {
+        failures.removeAll()
+    }
+
     private func retry(_ videos: [FailedVideo]) {
         let urls = Set(videos.map(\.url))
         failures.removeAll { urls.contains($0.url) }

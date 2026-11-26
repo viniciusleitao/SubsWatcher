@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import ServiceManagement
+import SwiftUI  // Array.move(fromOffsets:toOffset:)
 
 /// App state and the subtitle pipeline. Everything here runs on the main actor;
 /// network calls suspend on the client actor, so the UI never blocks and no locks are needed.
@@ -33,14 +34,13 @@ final class AppModel {
         isConfigured = !credentials.apiKey.isEmpty
         launchAtLogin = SMAppService.mainApp.status == .enabled
         client = OpenSubtitlesClient(credentials: credentials)
-        Task { await start() }
     }
 
-    private func start() async {
+    func start() async {
         Notifier.shared.setUp()
         if !isConfigured || credentials.needsPassword {
             log.notice("OpenSubtitles account incomplete — asking for it.")
-            editAccount()
+            SettingsWindow.shared.show(model: self, tab: .account)
         }
         await client.login()
         if let folder = watchFolder, Self.isDirectory(folder) {
@@ -65,7 +65,7 @@ final class AppModel {
         return "Watching: \(label)"
     }
 
-    // MARK: Menu actions
+    // MARK: Actions
 
     func chooseFolder() {
         NSApp.activate()
@@ -85,22 +85,29 @@ final class AppModel {
         startWatching(url)
     }
 
-    func isLanguageOn(_ lang: String) -> Bool { languages.contains(lang) }
+    /// Supported languages not yet in the list, for the Settings "+" menu.
+    var missingLanguages: [String] { Constants.availableLanguages.filter { !languages.contains($0) } }
 
-    func setLanguage(_ lang: String, on: Bool) {
-        if on {
-            languages = Constants.availableLanguages.filter { languages.contains($0) || $0 == lang }
-        } else {
-            guard languages.count > 1 else {
-                NSApp.activate()
-                let alert = NSAlert()
-                alert.messageText = "At least one language must remain selected."
-                alert.runModal()
-                return
-            }
-            languages.removeAll { $0 == lang }
-        }
-        Preferences.languages = languages
+    /// Languages are searched in list order, so a new one goes last.
+    func addLanguage(_ lang: String) {
+        guard !languages.contains(lang) else { return }
+        saveLanguages(languages + [lang])
+    }
+
+    func removeLanguage(_ lang: String) {
+        guard languages.count > 1 else { return }  // At least one has to stay.
+        saveLanguages(languages.filter { $0 != lang })
+    }
+
+    func moveLanguages(from source: IndexSet, to destination: Int) {
+        var reordered = languages
+        reordered.move(fromOffsets: source, toOffset: destination)
+        saveLanguages(reordered)
+    }
+
+    private func saveLanguages(_ updated: [String]) {
+        languages = updated
+        Preferences.languages = updated
         log.notice("Languages updated: \(self.languages.joined(separator: ", "), privacy: .public)")
     }
 
@@ -130,46 +137,14 @@ final class AppModel {
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
-    func editAccount() {
-        NSApp.activate()
-        let keyField = NSTextField(string: credentials.apiKey)
-        let userField = NSTextField(string: credentials.username)
-        let passField = NSSecureTextField(string: credentials.password)
-        keyField.placeholderString = "Required"
-        userField.placeholderString = "Optional"
-        passField.placeholderString = "Optional"
-        for field in [keyField, userField, passField] {
-            field.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        }
-        let grid = NSGridView(views: [
-            [NSTextField(labelWithString: "API key:"), keyField],
-            [NSTextField(labelWithString: "Username:"), userField],
-            [NSTextField(labelWithString: "Password:"), passField],
-        ])
-        grid.rowSpacing = 10
-        grid.columnSpacing = 8
-        grid.rowAlignment = .firstBaseline
-        grid.column(at: 0).xPlacement = .trailing
+    /// The saved OpenSubtitles account, for the Settings window to edit.
+    var account: Credentials { credentials }
 
-        let alert = NSAlert()
-        alert.messageText = "OpenSubtitles Account"
-        alert.informativeText = "Get an API key at opensubtitles.com/consumers. Without a username and password you're limited to 20 downloads a day."
-        alert.accessoryView = grid
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        // Size the grid only once it lives in the alert's window: the alert
-        // restyles its controls (taller fields on recent macOS), so a size
-        // measured beforehand is too short and the rows overlap.
-        grid.layoutSubtreeIfNeeded()
-        grid.setFrameSize(grid.fittingSize)
-        alert.layout()
-        alert.window.initialFirstResponder = keyField
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-
+    func saveAccount(_ account: Credentials) {
         let updated = Credentials(
-            apiKey: keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
-            username: userField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
-            password: passField.stringValue
+            apiKey: account.apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+            username: account.username.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: account.password
         )
         guard updated != credentials else { return }
         updated.save()

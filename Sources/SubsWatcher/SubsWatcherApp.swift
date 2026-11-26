@@ -16,12 +16,20 @@ struct SubsWatcherApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var model: AppModel?
     private var statusMenu: StatusMenu?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let model = AppModel()
+        self.model = model
         statusMenu = StatusMenu(model: model)
         Task { await model.start() }
+    }
+
+    /// Clicking the Dock icon opens Settings, since the app has no main window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let model { SettingsWindow.shared.show(model: model) }
+        return false
     }
 }
 

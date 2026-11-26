@@ -14,6 +14,12 @@ enum Constants {
     /// Give up waiting for a file to finish copying/downloading after this many polls (~30 min).
     static let settleMaxPolls = 900
 
+    /// How often the failed list is checked for videos due another try.
+    static let autoRetryCheckInterval: Duration = .seconds(5 * 60)
+    /// Subtitles for new releases often show up a day or two later, so keep looking.
+    static let notFoundRetryInterval: TimeInterval = 6 * 60 * 60
+    static let errorRetryInterval: TimeInterval = 15 * 60
+
     static let videoExtensions: Set<String> = ["mp4", "mkv", "avi", "mov", "wmv", "flv", "m4v", "ts", "webm"]
     static let subtitleExtensions = ["srt", "vtt", "ass", "ssa"]
     /// OpenSubtitles language codes offered in the menu. The three preferred languages come

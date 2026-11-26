@@ -36,6 +36,10 @@ actor OpenSubtitlesClient {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 120
+        // OpenSubtitles marks search results cacheable, so the default cache would replay an
+        // earlier empty answer and a retry could never find a subtitle uploaded since.
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
         session = URLSession(configuration: config)
     }
 
@@ -117,20 +121,26 @@ actor OpenSubtitlesClient {
         return false
     }
 
-    /// Searches by movie hash first, then by name.
-    func search(query: String, movieHash: String?, language: String) async -> ([SubtitleResult], MatchType) {
-        func run(_ items: [URLQueryItem]) async -> [SubtitleResult] {
-            guard let (data, http) = await send("GET", "subtitles", query: items), (200..<300).contains(http.statusCode) else {
-                return []
+    /// Searches by movie hash first, then by name. Returns nil when the request itself failed,
+    /// so a network problem isn't mistaken for "no subtitles exist".
+    func search(query: String, movieHash: String?, language: String) async -> ([SubtitleResult], MatchType)? {
+        func run(_ items: [URLQueryItem]) async -> [SubtitleResult]? {
+            guard let (data, http) = await send("GET", "subtitles", query: items) else { return nil }
+            guard (200..<300).contains(http.statusCode) else {
+                log.warning("Search HTTP \(http.statusCode): \(String(decoding: data.prefix(200), as: UTF8.self), privacy: .public)")
+                return nil
             }
             struct Response: Decodable { let data: [SubtitleResult] }
             return (try? JSONDecoder().decode(Response.self, from: data))?.data ?? []
         }
-        if let movieHash {
-            let results = await run([.init(name: "moviehash", value: movieHash), .init(name: "languages", value: language)])
-            if !results.isEmpty { return (results, .hash) }
+        if let movieHash,
+           let results = await run([.init(name: "moviehash", value: movieHash), .init(name: "languages", value: language)]),
+           !results.isEmpty {
+            return (results, .hash)
         }
-        return (await run([.init(name: "query", value: query), .init(name: "languages", value: language)]), .name)
+        guard let results = await run([.init(name: "query", value: query), .init(name: "languages", value: language)])
+        else { return nil }
+        return (results, .name)
     }
 
     func downloadLink(fileID: Int) async -> DownloadLinkResult {

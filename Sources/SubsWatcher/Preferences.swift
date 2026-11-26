@@ -29,7 +29,8 @@ enum Preferences {
 
     static var languages: [String] {
         get {
-            let stored = defaults.stringArray(forKey: languagesKey) ?? []
+            let stored = (defaults.stringArray(forKey: languagesKey) ?? [])
+                .map { Constants.legacyLanguageCodes[$0] ?? $0 }
             return stored.isEmpty ? ["pt-BR", "en"] : stored
         }
         set { defaults.set(newValue, forKey: languagesKey) }

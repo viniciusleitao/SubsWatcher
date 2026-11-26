@@ -16,8 +16,21 @@ enum Constants {
 
     static let videoExtensions: Set<String> = ["mp4", "mkv", "avi", "mov", "wmv", "flv", "m4v", "ts", "webm"]
     static let subtitleExtensions = ["srt", "vtt", "ass", "ssa"]
-    static let availableLanguages = ["pt-BR", "en", "es", "fr", "de", "it", "ja", "zh", "ko", "ru"]
-    static let languageAliases: [String: [String]] = ["pt-BR": ["pb"]]
+    /// OpenSubtitles language codes offered in the menu. The three preferred languages come
+    /// first; the rest are sorted by English name.
+    static let availableLanguages = [
+        "pt-BR", "en", "es",
+        "ar", "zh-CN", "zh-TW", "cs", "da", "nl", "fi", "fr", "de", "el", "he", "hi", "hu",
+        "id", "it", "ja", "ko", "no", "pl", "pt-PT", "ro", "ru", "sv", "th", "tr", "uk", "vi",
+    ]
+    /// Extra codes searched when the main code finds nothing (OpenSubtitles tags some
+    /// subtitles with regional or legacy codes).
+    static let languageAliases: [String: [String]] = [
+        "pt-BR": ["pb"],
+        "es": ["ea", "sp"],  // Spanish (Latin America), Spanish (Europe)
+    ]
+    /// Codes saved by older versions that are no longer valid OpenSubtitles codes.
+    static let legacyLanguageCodes: [String: String] = ["zh": "zh-CN"]
 
     /// Where the old Python version kept its files (used once to migrate preferences).
     static let legacyDirectory = FileManager.default.homeDirectoryForCurrentUser

@@ -146,9 +146,10 @@ final class AppModel {
             [NSTextField(labelWithString: "Username:"), userField],
             [NSTextField(labelWithString: "Password:"), passField],
         ])
-        grid.rowSpacing = 8
+        grid.rowSpacing = 10
+        grid.columnSpacing = 8
+        grid.rowAlignment = .firstBaseline
         grid.column(at: 0).xPlacement = .trailing
-        grid.frame = NSRect(origin: .zero, size: grid.fittingSize)
 
         let alert = NSAlert()
         alert.messageText = "OpenSubtitles Account"
@@ -156,6 +157,12 @@ final class AppModel {
         alert.accessoryView = grid
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
+        // Size the grid only once it lives in the alert's window: the alert
+        // restyles its controls (taller fields on recent macOS), so a size
+        // measured beforehand is too short and the rows overlap.
+        grid.layoutSubtreeIfNeeded()
+        grid.setFrameSize(grid.fittingSize)
+        alert.layout()
         alert.window.initialFirstResponder = keyField
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds build/SubsWatcher.app. Pass --install to also copy it to ~/Applications.
+# Builds build/SubsWatcher.app. Pass --install to also copy it to /Applications.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,10 +23,11 @@ codesign --verify --strict "$APP"
 echo "Built $APP"
 
 if [[ "${1:-}" == "--install" ]]; then
-    DEST="$HOME/Applications/SubsWatcher.app"
-    mkdir -p "$HOME/Applications"
+    DEST="/Applications/SubsWatcher.app"
     pkill -x SubsWatcher 2>/dev/null || true
     rm -rf "$DEST"
+    # Older versions of this script installed to ~/Applications; remove that copy.
+    rm -rf "$HOME/Applications/SubsWatcher.app"
     ditto "$APP" "$DEST"
     echo "Installed $DEST"
 fi

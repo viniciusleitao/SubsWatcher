@@ -8,7 +8,9 @@ import SwiftUI  // Array.move(fromOffsets:toOffset:)
 @MainActor
 @Observable
 final class AppModel {
-    private(set) var watchFolder: URL?
+    private(set) var watchFolders: [URL]
+    /// Watched folders that don't exist right now, such as one on a drive that isn't plugged in.
+    private(set) var unavailableFolders: Set<URL> = []
     private(set) var languages: [String]
     private(set) var quotaRemaining: Int?
     private(set) var retryQueue: [URL] = []
@@ -19,6 +21,8 @@ final class AppModel {
     @ObservationIgnored private var credentials: Credentials
     @ObservationIgnored private let client: OpenSubtitlesClient
     @ObservationIgnored private var watcher: FolderWatcher?
+    /// The folders the current watcher covers, to tell which ones just became available.
+    @ObservationIgnored private var watchedFolders: [URL] = []
     @ObservationIgnored private var queue: [URL] = []
     @ObservationIgnored private var queued: Set<URL> = []
     @ObservationIgnored private var worker: Task<Void, Never>?
@@ -28,7 +32,7 @@ final class AppModel {
 
     init() {
         Preferences.migrateIfNeeded()
-        watchFolder = Preferences.watchFolder
+        watchFolders = Preferences.watchFolders
         languages = Preferences.languages
         credentials = Credentials.load()
         isConfigured = !credentials.apiKey.isEmpty
@@ -43,10 +47,11 @@ final class AppModel {
             SettingsWindow.shared.show(model: self, tab: .account)
         }
         await client.login()
-        if let folder = watchFolder, Self.isDirectory(folder) {
-            startWatching(folder)
+        observeVolumes()
+        if watchFolders.isEmpty {
+            addFolders()
         } else {
-            chooseFolder()
+            updateWatching()
         }
     }
 
@@ -59,30 +64,80 @@ final class AppModel {
 
     var statusTitle: String {
         guard isConfigured else { return "Not set up — add your OpenSubtitles API key" }
-        guard let folder = watchFolder else { return "Not watching any folder" }
-        let path = (folder.path as NSString).abbreviatingWithTildeInPath
-        let label = path.count <= 45 ? path : "…" + path.suffix(42)
-        return "Watching: \(label)"
+        let available = watchFolders.filter { !unavailableFolders.contains($0) }
+        let missing = watchFolders.count - available.count
+        let suffix = missing > 0 ? " (\(missing) unavailable)" : ""
+        switch available.count {
+        case 0:
+            return watchFolders.isEmpty ? "Not watching any folder" : "No watched folder available" + suffix
+        case 1:
+            let path = (available[0].path as NSString).abbreviatingWithTildeInPath
+            let label = path.count <= 45 ? path : "…" + path.suffix(42)
+            return "Watching: \(label)" + suffix
+        default:
+            return "Watching \(available.count) folders" + suffix
+        }
     }
 
     // MARK: Actions
 
-    func chooseFolder() {
+    /// Asks for folders to add. Folders inside, or containing, one already watched are refused,
+    /// since a video would then belong to two folders.
+    func addFolders() {
         NSApp.activate()
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.prompt = "Watch"
-        panel.message = "Select folder to watch for new videos:"
-        panel.directoryURL = watchFolder
-        guard panel.runModal() == .OK, let url = panel.url else {
+        panel.message = "Select folders to watch for new videos:"
+        panel.directoryURL = watchFolders.last
+        guard panel.runModal() == .OK else {
             log.notice("Folder picker cancelled.")
             return
         }
-        watchFolder = url
-        Preferences.watchFolder = url
-        startWatching(url)
+
+        var updated = watchFolders
+        var refused: [(URL, URL)] = []
+        for url in panel.urls.map(\.standardizedFileURL) {
+            if let clash = updated.first(where: { Self.overlaps(url, $0) }) {
+                refused.append((url, clash))
+            } else {
+                updated.append(url)
+            }
+        }
+        if updated != watchFolders { saveFolders(updated) }
+        if !refused.isEmpty { Self.explainRefused(refused) }
+    }
+
+    func removeFolder(_ folder: URL) {
+        saveFolders(watchFolders.filter { $0 != folder })
+    }
+
+    private func saveFolders(_ updated: [URL]) {
+        watchFolders = updated
+        Preferences.watchFolders = updated
+        log.notice("Watched folders: \(updated.map(\.path).joined(separator: ", "), privacy: .public)")
+        updateWatching()
+    }
+
+    /// True when the folders are the same or one is inside the other.
+    nonisolated static func overlaps(_ a: URL, _ b: URL) -> Bool {
+        let a = a.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let b = b.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        return a.starts(with: b) || b.starts(with: a)
+    }
+
+    private static func explainRefused(_ refused: [(URL, URL)]) {
+        func name(_ url: URL) -> String { (url.path as NSString).abbreviatingWithTildeInPath }
+        let alert = NSAlert()
+        alert.messageText = refused.count == 1 ? "This folder can't be added" : "These folders can't be added"
+        alert.informativeText = refused.map { url, clash in
+            url.resolvingSymlinksInPath().path == clash.resolvingSymlinksInPath().path
+                ? "\(name(url)) is already watched."
+                : "\(name(url)) overlaps \(name(clash)), which is already watched."
+        }.joined(separator: "\n") + "\n\nFolders inside each other can't both be watched."
+        alert.runModal()
     }
 
     /// Supported languages not yet in the list, for the Settings "+" menu.
@@ -112,7 +167,10 @@ final class AppModel {
     }
 
     func scan() {
-        guard let folder = watchFolder, Self.isDirectory(folder) else { return }
+        watchFolders.filter(Self.isDirectory).forEach(scan)
+    }
+
+    private func scan(_ folder: URL) {
         log.notice("Scanning existing files in: \(folder.path, privacy: .public)")
         Task {
             let found = await Task.detached { Self.findVideosWithoutSubtitles(in: folder) }.value
@@ -158,15 +216,41 @@ final class AppModel {
 
     // MARK: Watching
 
-    private func startWatching(_ folder: URL) {
+    /// Watches every folder that exists right now, and scans the ones that weren't watched yet.
+    /// Runs again when the list changes or a drive is mounted or ejected.
+    private func updateWatching() {
+        let available = watchFolders.filter(Self.isDirectory)
+        unavailableFolders = Set(watchFolders.filter { !available.contains($0) })
+        guard available != watchedFolders else { return }
+
+        let added = available.filter { !watchedFolders.contains($0) }
         watcher?.stop()
-        let watcher = FolderWatcher(path: folder.path) { [weak self] urls in
-            urls.forEach { self?.fileAppeared($0) }
+        watcher = nil
+        watchedFolders = available
+        if !available.isEmpty {
+            let watcher = FolderWatcher(paths: available.map(\.path)) { [weak self] urls in
+                urls.forEach { self?.fileAppeared($0) }
+            }
+            watcher.start()
+            self.watcher = watcher
         }
-        watcher.start()
-        self.watcher = watcher
-        log.notice("Watching \(folder.path, privacy: .public)")
-        scan()
+        for folder in unavailableFolders {
+            log.notice("Unavailable: \(folder.path, privacy: .public)")
+        }
+        for folder in added {
+            log.notice("Watching \(folder.path, privacy: .public)")
+            scan(folder)
+        }
+    }
+
+    /// A watched folder on an external drive comes and goes with the drive.
+    private func observeVolumes() {
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateWatching() }
+            }
+        }
     }
 
     /// New files may still be downloading or copying, so wait until the size stops changing.
@@ -299,11 +383,11 @@ final class AppModel {
         }
     }
 
-    /// A video sitting directly in the watch folder gets moved, with its subtitles,
+    /// A video sitting directly in a watched folder gets moved, with its subtitles,
     /// into a subfolder named after it. Returns where the video ended up.
     private func organize(_ video: URL) -> URL {
-        guard let folder = watchFolder,
-              video.deletingLastPathComponent().resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path
+        let parent = video.deletingLastPathComponent().resolvingSymlinksInPath().path
+        guard let folder = watchFolders.first(where: { $0.resolvingSymlinksInPath().path == parent })
         else { return video }
 
         let fm = FileManager.default

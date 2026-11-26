@@ -147,8 +147,12 @@ private struct LanguageList: View {
                     .padding(.horizontal, 2)
 
                 Button {
-                    if let selection { model.removeLanguage(selection) }
-                    selection = nil
+                    guard let selection,
+                          let index = model.languages.firstIndex(of: selection) else { return }
+                    model.removeLanguage(selection)
+                    // Keep the row that moved into its place selected (or the new last one).
+                    let remaining = model.languages
+                    self.selection = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
                 } label: {
                     Image(systemName: "minus")
                         .frame(width: 24, height: 22)

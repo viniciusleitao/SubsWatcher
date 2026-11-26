@@ -65,7 +65,7 @@ struct GeneralSettingsView: View {
                 LanguageList(model: model)
             }
 
-            SettingsSection("System") {
+            SettingsSection("General") {
                 SettingsRow {
                     Text("Launch at Login")
                 } accessory: {

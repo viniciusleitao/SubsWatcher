@@ -17,7 +17,9 @@
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" filter="url(#drop)"/>
   <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#000" stroke-opacity="0.06"/>
-  <path id="sw" filter="url(#glyphShadow)" fill="none" stroke="url(#ink)" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"
+  <g filter="url(#glyphShadow)">
+   <g transform="rotate(-8 512 512) translate(512 512) scale(0.8) translate(-517 -512)">
+    <path id="sw" fill="none" stroke="url(#ink)" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"
     d="M 252 626
        C 268 672 308 690 350 690
        C 406 690 444 658 444 606
@@ -29,4 +31,6 @@
        L 626 444
        L 704 690
        L 782 334"/>
+   </g>
+  </g>
 </svg>

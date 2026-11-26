@@ -59,7 +59,7 @@ enum Keychain {
         if status == errSecItemNotFound {
             var add = query
             add[kSecValueData as String] = data
-            add[kSecAttrLabel as String] = "Subs Watcher (\(account))"
+            add[kSecAttrLabel as String] = "SubsWatcher (\(account))"
             status = SecItemAdd(add as CFDictionary, nil)
         }
         if status != errSecSuccess {

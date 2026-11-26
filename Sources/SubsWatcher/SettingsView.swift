@@ -116,7 +116,7 @@ private struct NotificationsRow: View {
         switch model.notificationPermission {
         case .allowed: nil
         case .notAsked: "Get a heads-up when subtitles arrive or can't be found."
-        case .off: "Turn on Allow Notifications for Subs Watcher in System Settings."
+        case .off: "Turn on Allow Notifications for SubsWatcher in System Settings."
         }
     }
 }

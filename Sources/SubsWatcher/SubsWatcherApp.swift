@@ -10,7 +10,7 @@ struct SubsWatcherApp: App {
         // The menu bar item and the Settings window are built in AppKit (see StatusMenu and
         // SettingsWindow); SwiftUI only needs a scene. A Settings scene here would show up as
         // a blank window on ⌘,, so use a menu bar extra that is never inserted.
-        MenuBarExtra("Subs Watcher", isInserted: .constant(false)) { EmptyView() }
+        MenuBarExtra("SubsWatcher", isInserted: .constant(false)) { EmptyView() }
     }
 }
 
@@ -110,7 +110,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     private static let menuBarIcon: NSImage = {
         let image = Bundle.main.image(forResource: "MenuIcon")
-            ?? NSImage(systemSymbolName: "captions.bubble", accessibilityDescription: "Subs Watcher")!
+            ?? NSImage(systemSymbolName: "captions.bubble", accessibilityDescription: "SubsWatcher")!
         // Keep the glyph's aspect ratio (the SW mark is wider than tall).
         let height: CGFloat = 16
         let aspect = image.size.height > 0 ? image.size.width / image.size.height : 1
@@ -172,7 +172,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         items.append(.separator())
 
-        let quit = ActionItem("Quit Subs Watcher") { NSApp.terminate(nil) }
+        let quit = ActionItem("Quit SubsWatcher") { NSApp.terminate(nil) }
         quit.keyEquivalent = "q"
         items.append(quit)
         return items

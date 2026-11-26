@@ -55,7 +55,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func post(_ body: String) {
         let content = UNMutableNotificationContent()
-        content.title = "Subs Watcher"
+        content.title = "SubsWatcher"
         content.body = body
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)

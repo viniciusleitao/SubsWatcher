@@ -14,6 +14,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/SubsWatcher"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/MenuIcon.png "$APP/Contents/Resources/MenuIcon.png"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # A stable signing identity keeps Keychain "Always Allow" and notification
 # permissions valid across rebuilds.

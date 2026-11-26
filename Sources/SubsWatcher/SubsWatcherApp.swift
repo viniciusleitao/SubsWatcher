@@ -16,7 +16,10 @@ struct SubsWatcherApp: App {
     private static let menuBarIcon: NSImage = {
         let image = Bundle.main.image(forResource: "MenuIcon")
             ?? NSImage(systemSymbolName: "captions.bubble", accessibilityDescription: "Subs Watcher")!
-        image.size = NSSize(width: 18, height: 18)
+        // Keep the glyph's aspect ratio (the SW mark is wider than tall).
+        let height: CGFloat = 16
+        let aspect = image.size.height > 0 ? image.size.width / image.size.height : 1
+        image.size = NSSize(width: (height * aspect).rounded(), height: height)
         image.isTemplate = true
         return image
     }()

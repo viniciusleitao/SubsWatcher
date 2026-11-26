@@ -117,8 +117,10 @@ private struct FolderList: View {
                 add: { model.addFolders() },
                 addHelp: "Add folders to watch",
                 remove: {
-                    if let selection { model.removeFolder(selection) }
-                    selection = nil
+                    guard let selection else { return }
+                    let index = model.watchFolders.firstIndex(of: selection)
+                    model.removeFolder(selection)
+                    self.selection = itemTakingPlace(of: index, in: model.watchFolders)
                 },
                 removeHelp: "Stop watching the selected folder",
                 canRemove: selection != nil
@@ -185,8 +187,10 @@ private struct LanguageList: View {
                 addHelp: "Add a language",
                 canAdd: !model.missingLanguages.isEmpty,
                 remove: {
-                    if let selection { model.removeLanguage(selection) }
-                    selection = nil
+                    guard let selection else { return }
+                    let index = model.languages.firstIndex(of: selection)
+                    model.removeLanguage(selection)
+                    self.selection = itemTakingPlace(of: index, in: model.languages)
                 },
                 removeHelp: "Remove the selected language",
                 canRemove: selection != nil && model.languages.count > 1
@@ -198,6 +202,13 @@ private struct LanguageList: View {
     static func name(_ code: String) -> String {
         Locale.current.localizedString(forIdentifier: code)?.localizedCapitalized ?? code
     }
+}
+
+/// After removing the row at `index`, the row that should be selected: the one that moved
+/// into its place, or the new last row if the last one was removed.
+private func itemTakingPlace<Item>(of index: Int?, in remaining: [Item]) -> Item? {
+    guard let index, !remaining.isEmpty else { return nil }
+    return remaining[min(index, remaining.count - 1)]
 }
 
 /// The + and − buttons under a list, like Preferred Languages in System Settings.

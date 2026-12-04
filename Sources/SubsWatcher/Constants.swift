@@ -4,7 +4,9 @@ import os
 enum Constants {
     static let bundleID = "com.viniciusleitao.subswatcher"
     static let baseURL = URL(string: "https://api.opensubtitles.com/api/v1")!
-    static let userAgent = "SubsWatcher v1.0"
+    /// OpenSubtitles asks every app to send its real name and version.
+    static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    static let userAgent = "SubsWatcher v\(appVersion)"
 
     static let minSubtitleRating = 6.0
     static let quotaWarnThreshold = 5

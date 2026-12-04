@@ -1,13 +1,16 @@
 #!/bin/zsh
 # Builds build/SubsWatcher.app. Pass --install to also copy it to /Applications.
+# Set UNIVERSAL=1 to build for both Apple silicon and Intel Macs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SIGN_IDENTITY="${SIGN_IDENTITY:-Apple Development}"
 APP=build/SubsWatcher.app
 
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)/SubsWatcher"
+BUILD_ARGS=(-c release)
+[[ "${UNIVERSAL:-}" == 1 ]] && BUILD_ARGS+=(--arch arm64 --arch x86_64)
+swift build "${BUILD_ARGS[@]}"
+BIN="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)/SubsWatcher"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

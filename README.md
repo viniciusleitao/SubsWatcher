@@ -1,3 +1,5 @@
+<img src="Resources/IconSource/AppIcon-preview.png" width="128" alt="SubsWatcher icon">
+
 # SubsWatcher
 
 A small Mac menu bar app that finds subtitles for your videos. Pick the folders you want watched. When a new video lands in one of them, SubsWatcher downloads a matching subtitle from [OpenSubtitles](https://www.opensubtitles.com) and saves it next to the video as an `.srt` file.

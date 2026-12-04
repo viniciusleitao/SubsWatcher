@@ -10,6 +10,8 @@ A small Mac menu bar app that finds subtitles for your videos. Pick the folders 
 - Supports 30 languages. You pick which ones you want.
 - Can open at login and notify you when a subtitle is found.
 
+<img src="docs/settings.png" width="420" alt="SubsWatcher Settings window with two watched folders and three subtitle languages">
+
 Requires macOS 14 or later. Runs on Apple silicon and Intel Macs.
 
 ## Install
